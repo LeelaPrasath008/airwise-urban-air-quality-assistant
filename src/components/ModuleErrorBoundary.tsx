@@ -19,7 +19,7 @@ export class ModuleErrorBoundary extends Component<
   ModuleErrorBoundaryProps,
   ModuleErrorBoundaryState
 > {
-  state: ModuleErrorBoundaryState = {
+  override state: ModuleErrorBoundaryState = {
     hasError: false,
   };
 
@@ -27,11 +27,11 @@ export class ModuleErrorBoundary extends Component<
     return { hasError: true };
   }
 
-  componentDidCatch(): void {
+  override componentDidCatch(): void {
     // Intentionally suppress raw internal error details in client UI
   }
 
-  componentDidUpdate(prevProps: ModuleErrorBoundaryProps): void {
+  override componentDidUpdate(prevProps: ModuleErrorBoundaryProps): void {
     if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
       this.setState({ hasError: false });
     }
@@ -46,7 +46,7 @@ export class ModuleErrorBoundary extends Component<
     this.props.onReturnToDashboard?.();
   };
 
-  render(): ReactNode {
+  override render(): ReactNode {
     if (!this.state.hasError) {
       return this.props.children;
     }

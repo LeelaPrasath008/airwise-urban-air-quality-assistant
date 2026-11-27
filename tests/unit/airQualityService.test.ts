@@ -245,4 +245,29 @@ describe('Air Quality Service — Mapping, Caching, Refresh & Fallback', () => {
     expect(refreshed.cacheHit).toBe(false);
     expect(fetchSpy).toHaveBeenCalledTimes(4);
   });
+
+  it('rejects malformed upstream JSON shapes via runtime Zod validation and falls back safely', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          current: { pm2_5: 'not-a-number', pm10: { bad: true } },
+          hourly: { time: [123], pm2_5: 'invalid' },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    const snapshot = await getAirQualitySnapshot({
+      latitude: 28.6139,
+      longitude: 77.209,
+      name: 'New Delhi',
+      country: 'India',
+      countryCode: 'IN',
+      standard: 'INDIA_CPCB',
+    });
+
+    expect(snapshot.isLive).toBe(false);
+    expect(snapshot.isDemonstrationData).toBe(true);
+    expect(snapshot.aqi).toBeGreaterThan(0);
+  });
 });

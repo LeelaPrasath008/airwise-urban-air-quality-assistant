@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   calculateAQI,
   classifyAQI,
+  evaluateAirQualityAlert,
   findBestVentilationWindow,
   formatLocationLabel,
   getAQIScaleLegend,
@@ -14,8 +15,11 @@ import {
   ACTION_ESTIMATE_FACTORS,
   COMMUNITY_INITIATIVES,
   computeImpactSummary,
+  createTrackedAction,
+  formatLocalDateIso,
   generateIndoorRecommendations,
   SUSTAINABLE_ALTERNATIVES,
+  validateTrackedActionForm,
 } from '../../src/shared/sustainability.ts';
 import { ACTION_ESTIMATE_FACTORS as DIRECT_FACTORS } from '../../src/shared/sustainability/factors.ts';
 import { SUSTAINABLE_ALTERNATIVES as DIRECT_ALTERNATIVES } from '../../src/shared/sustainability/alternatives.ts';
@@ -210,6 +214,32 @@ describe('BoundedTTLCache Memory & Expiration Controls', () => {
       vi.useRealTimers();
     }
   });
+
+  it('promotes accessed entries (LRU) and prunes expired entries before evicting live entries', () => {
+    vi.useFakeTimers();
+    try {
+      const cache = new BoundedTTLCache<string>(2);
+      cache.set('hot', 'v-hot', 5000);
+      cache.set('cold', 'v-cold', 5000);
+
+      // Reading 'hot' refreshes its recency so 'cold' becomes least-recently-used
+      expect(cache.get('hot')).toBe('v-hot');
+      cache.set('new', 'v-new', 5000);
+      expect(cache.get('hot')).toBe('v-hot');
+      expect(cache.get('cold')).toBeUndefined();
+      expect(cache.get('new')).toBe('v-new');
+
+      // Expiring 'new' (short TTL) should prune 'new' before evicting live 'hot'
+      cache.set('ephemeral', 'v-short', 500);
+      vi.advanceTimersByTime(600);
+      cache.set('fresh', 'v-fresh', 5000);
+      expect(cache.get('fresh')).toBe('v-fresh');
+      expect(cache.get('ephemeral')).toBeUndefined();
+      expect(cache.size()).toBeLessThanOrEqual(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('Indoor Air Quality Optimizer & Safety Guardrails', () => {
@@ -256,6 +286,25 @@ describe('Indoor Air Quality Optimizer & Safety Guardrails', () => {
       { windowLabel: '13:00', minAqi: 35, safeToVentilate: true }
     );
     expect(result.ventilationStatus).toBe('open_windows');
+  });
+
+  it('applies standard-aware severity classification for US EPA Unhealthy outdoor AQI', () => {
+    const result = generateIndoorRecommendations(
+      {
+        roomType: 'bedroom',
+        hasHepaPurifier: false,
+        hasKitchenExhaust: true,
+        cookingFuel: 'induction_electric',
+        usesIncenseOrCandles: false,
+        dustyEnvironment: false,
+        roomAreaSqFt: 160,
+      },
+      155,
+      { windowLabel: '14:00', minAqi: 135, safeToVentilate: false },
+      'US_EPA'
+    );
+    expect(result.ventilationStatus).toBe('close_windows');
+    expect(result.ventilationHeadline).toContain('Keep windows closed');
   });
 });
 
@@ -320,6 +369,130 @@ describe('Sustainability Calculations & Alternatives Transparency', () => {
     expect(COMMUNITY_INITIATIVES).toBe(DIRECT_COMMUNITY);
     expect(generateIndoorRecommendations).toBe(directGenerateIndoor);
     expect(computeImpactSummary).toBe(directComputeImpact);
+  });
+
+  it('evaluates contextual alert rules for threshold exceedance, forecast spikes, and disabled alerts', () => {
+    const baseSnapshot = {
+      location: {
+        id: 'in-delhi',
+        name: 'New Delhi',
+        country: 'India',
+        countryCode: 'IN',
+        latitude: 28.61,
+        longitude: 77.21,
+      },
+      standard: 'INDIA_CPCB' as const,
+      aqi: 140,
+      category: classifyAQI(140, 'INDIA_CPCB'),
+      dominantPollutant: 'PM2.5',
+      pollutants: { pm25: 72, pm10: 130 },
+      weather: {
+        temperatureC: 18,
+        humidityPercent: 60,
+        windSpeedKmh: 8,
+        weatherCode: 0,
+        conditionLabel: 'Clear sky',
+      },
+      hourlyTrend: [
+        {
+          timeIso: '2026-11-20T12:00',
+          hourLabel: '12:00',
+          aqi: 140,
+          pm25: 72,
+          pm10: 130,
+          isForecast: false,
+        },
+        {
+          timeIso: '2026-11-20T15:00',
+          hourLabel: '15:00',
+          aqi: 235,
+          pm25: 105,
+          pm10: 190,
+          isForecast: true,
+        },
+      ],
+      lastUpdatedIso: '2026-11-20T12:00:00.000Z',
+      dataSource: 'Open-Meteo',
+      isLive: true,
+      isDemonstrationData: false,
+      cacheHit: false,
+      disclaimer: 'Test',
+    };
+
+    const disabled = evaluateAirQualityAlert(baseSnapshot, {
+      enabled: false,
+      minSeverityLevel: 3,
+      outdoorActivityWarnings: true,
+      ventilationChangeAlerts: true,
+    });
+    expect(disabled.shouldAlert).toBe(false);
+
+    const spikeAlert = evaluateAirQualityAlert(baseSnapshot, {
+      enabled: true,
+      minSeverityLevel: 5,
+      outdoorActivityWarnings: true,
+      ventilationChangeAlerts: true,
+    });
+    expect(spikeAlert.shouldAlert).toBe(true);
+    expect(spikeAlert.significantSpike).toBe(true);
+    expect(spikeAlert.peakUpcomingHour).toBe('15:00');
+    expect(spikeAlert.peakUpcomingAqi).toBe(235);
+
+    const thresholdAlert = evaluateAirQualityAlert(
+      { ...baseSnapshot, aqi: 260, category: classifyAQI(260, 'INDIA_CPCB') },
+      {
+        enabled: true,
+        minSeverityLevel: 4,
+        outdoorActivityWarnings: true,
+        ventilationChangeAlerts: true,
+      }
+    );
+    expect(thresholdAlert.shouldAlert).toBe(true);
+    expect(thresholdAlert.currentSeverity).toBe(4);
+    expect(thresholdAlert.alertKey).toContain('260');
+  });
+
+  it('builds and validates TrackedAction items via shared zero-dependency helpers', () => {
+    const quick = createTrackedAction({
+      category: 'public_transit',
+      title: '<b>Metro commute</b>',
+      customCo2Kg: 1.756,
+      dateIso: '2026-11-20',
+    });
+    expect(quick.title).not.toContain('<');
+    expect(quick.estimatedCo2SavedKg).toBe(1.76);
+    expect(formatLocalDateIso(new Date(2026, 10, 5))).toBe('2026-11-05');
+
+    const valid = validateTrackedActionForm({
+      category: 'energy_saving',
+      title: '',
+      quantity: '2.5',
+      dateIso: '2026-11-20',
+      notes: '  Switched off standby loads  ',
+    });
+    expect(valid.ok).toBe(true);
+    if (valid.ok) {
+      expect(valid.action.title).toBe(ACTION_ESTIMATE_FACTORS.energy_saving.label);
+      expect(valid.action.notes).toBe('Switched off standby loads');
+    }
+
+    const badQty = validateTrackedActionForm({
+      category: 'energy_saving',
+      title: 'Off-peak laundry',
+      quantity: '0',
+      dateIso: '2026-11-20',
+      notes: '',
+    });
+    expect(badQty.ok).toBe(false);
+
+    const badDate = validateTrackedActionForm({
+      category: 'energy_saving',
+      title: 'Off-peak laundry',
+      quantity: '1',
+      dateIso: 'not-a-date',
+      notes: '',
+    });
+    expect(badDate.ok).toBe(false);
   });
 });
 

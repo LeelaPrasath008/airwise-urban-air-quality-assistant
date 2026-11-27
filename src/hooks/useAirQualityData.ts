@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { fetchAirQuality, fetchPresetLocations } from '../services/api.ts';
+import { fetchAirQuality, fetchPresetLocations, isAbortError } from '../services/api.ts';
 import type { AirQualitySnapshot, AQIStandard, GeoLocation } from '../shared/types.ts';
 
 export interface UseAirQualityDataResult {
@@ -53,10 +53,7 @@ export function useAirQualityData(
         }
       })
       .catch((err) => {
-        if (
-          controller.signal.aborted ||
-          (err instanceof DOMException && err.name === 'AbortError')
-        ) {
+        if (controller.signal.aborted || isAbortError(err)) {
           return;
         }
         setError(

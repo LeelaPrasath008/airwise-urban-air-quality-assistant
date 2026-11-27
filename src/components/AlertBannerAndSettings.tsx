@@ -1,7 +1,17 @@
-import { useRef } from 'react';
+import { useMemo, useRef } from 'react';
 import { AlertTriangle, Bell, Info, ShieldAlert, X } from 'lucide-react';
 import { useDialogFocus } from '../hooks/useDialogFocus.ts';
+import { evaluateAirQualityAlert } from '../shared/aqi.ts';
 import type { AirQualitySnapshot, AlertPreferences } from '../shared/types.ts';
+
+const ALERT_THRESHOLD_OPTIONS: ReadonlyArray<{
+  level: AlertPreferences['minSeverityLevel'];
+  label: string;
+}> = [
+  { level: 3, label: 'Moderate or worse (sensitive groups)' },
+  { level: 4, label: 'Poor / Unhealthy or worse (recommended)' },
+  { level: 5, label: 'Very Poor / Severe emergency only' },
+];
 
 interface SmartAlertBannerProps {
   snapshot: AirQualitySnapshot;
@@ -18,23 +28,16 @@ export function SmartAlertBanner({
   onDismiss,
   onOpenSettings,
 }: SmartAlertBannerProps) {
-  if (!preferences.enabled) return null;
-
-  const currentSeverity = snapshot.category.severityLevel;
-  const upcomingForecast = snapshot.hourlyTrend.filter((h) => h.isForecast).slice(0, 8);
-  const peakUpcoming = upcomingForecast.reduce(
-    (max, item) => (item.aqi > max.aqi ? item : max),
-    { hourLabel: '', aqi: snapshot.aqi }
+  const evaluation = useMemo(
+    () => evaluateAirQualityAlert(snapshot, preferences),
+    [snapshot, preferences]
   );
-  const significantSpike = peakUpcoming.aqi - snapshot.aqi >= 45;
 
-  const shouldAlert = currentSeverity >= preferences.minSeverityLevel || significantSpike;
-  if (!shouldAlert) return null;
+  if (!evaluation.shouldAlert || dismissedKey === evaluation.alertKey) {
+    return null;
+  }
 
-  const alertKey = `${snapshot.location.id}-${snapshot.aqi}-${snapshot.category.key}`;
-  if (dismissedKey === alertKey) return null;
-
-  const isSevereOrVeryPoor = currentSeverity >= 5;
+  const { currentSeverity, isSevereOrVeryPoor, significantSpike, alertKey } = evaluation;
   const Icon = isSevereOrVeryPoor ? ShieldAlert : currentSeverity >= 4 ? AlertTriangle : Info;
 
   return (
@@ -53,7 +56,7 @@ export function SmartAlertBanner({
             {isSevereOrVeryPoor
               ? `${snapshot.category.label} Air Quality Alert — ${snapshot.location.name} (AQI ${snapshot.aqi})`
               : significantSpike && currentSeverity < preferences.minSeverityLevel
-                ? `Rising Pollution Forecast — ${snapshot.location.name} projected to reach AQI ${peakUpcoming.aqi} around ${peakUpcoming.hourLabel}`
+                ? `Rising Pollution Forecast — ${snapshot.location.name} projected to reach AQI ${evaluation.peakUpcomingAqi} around ${evaluation.peakUpcomingHour}`
                 : `${snapshot.category.label} Air Quality Notice — ${snapshot.location.name} (AQI ${snapshot.aqi})`}
           </div>
           <p className="text-[#111C18]">
@@ -163,11 +166,7 @@ export function AlertSettingsModal({
           <fieldset disabled={!preferences.enabled} className="space-y-2 disabled:opacity-50">
             <legend className="text-sm font-medium text-[#111C18]">Alert sensitivity threshold</legend>
             <div className="grid grid-cols-1 gap-2">
-              {[
-                { level: 3 as const, label: 'Moderate or worse (sensitive groups)' },
-                { level: 4 as const, label: 'Poor / Unhealthy or worse (recommended)' },
-                { level: 5 as const, label: 'Very Poor / Severe emergency only' },
-              ].map((opt) => (
+              {ALERT_THRESHOLD_OPTIONS.map((opt) => (
                 <label
                   key={opt.level}
                   className="flex items-center gap-2.5 p-2.5 rounded-lg border border-[#E2E8E5] cursor-pointer hover:bg-[#F6F8F7]"

@@ -1,6 +1,6 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { Send, Trash2 } from 'lucide-react';
-import { sendAssistantMessage } from '../../services/api.ts';
+import { isAbortError, sendAssistantMessage } from '../../services/api.ts';
 import type { AirQualitySnapshot, ChatTurn } from '../../shared/types.ts';
 
 interface AssistantViewProps {
@@ -28,6 +28,7 @@ export function AssistantView({
   const [error, setError] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const nextTurnIdRef = useRef(0);
 
   useEffect(() => {
     const prefersReducedMotion =
@@ -56,7 +57,7 @@ export function AssistantView({
 
     setError(null);
     const userTurn: ChatTurn = {
-      id: `user-${Date.now()}`,
+      id: `user-${Date.now()}-${++nextTurnIdRef.current}`,
       role: 'user',
       content: cleaned,
       timestampIso: new Date().toISOString(),
@@ -86,7 +87,7 @@ export function AssistantView({
       if (controller.signal.aborted) return;
 
       const assistantTurn: ChatTurn = {
-        id: `asst-${Date.now()}`,
+        id: `asst-${Date.now()}-${++nextTurnIdRef.current}`,
         role: 'assistant',
         content: response.reply,
         timestampIso: new Date().toISOString(),
@@ -95,7 +96,7 @@ export function AssistantView({
       };
       onUpdateMessages((prev) => [...prev, assistantTurn]);
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (isAbortError(err)) return;
       setError(
         err instanceof Error
           ? err.message

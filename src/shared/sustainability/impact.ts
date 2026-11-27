@@ -1,4 +1,6 @@
+import { sanitizePlainText } from '../sanitize.ts';
 import type { ActionCategory, TrackedAction } from '../types.ts';
+import { ACTION_ESTIMATE_FACTORS } from './factors.ts';
 
 export interface ImpactProgressSummary {
   totalActions: number;
@@ -18,10 +20,96 @@ export interface ImpactProgressSummary {
   }>;
 }
 
+export interface CreateTrackedActionParams {
+  category: ActionCategory;
+  title?: string;
+  quantity?: number;
+  dateIso?: string;
+  customCo2Kg?: number;
+  notes?: string;
+}
+
+export type TrackedActionValidationResult =
+  | { readonly ok: true; readonly action: TrackedAction }
+  | { readonly ok: false; readonly error: string };
+
 const MS_PER_DAY = 86_400_000;
+let actionIdCounter = 0;
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
+}
+
+export function formatLocalDateIso(date: Date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function generateTrackedActionId(): string {
+  actionIdCounter += 1;
+  return `act-${Date.now()}-${actionIdCounter.toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+/**
+ * Single factory for creating a TrackedAction across quick-log flows and manual impact logging.
+ */
+export function createTrackedAction(params: CreateTrackedActionParams): TrackedAction {
+  const factor = ACTION_ESTIMATE_FACTORS[params.category];
+  const quantity = params.quantity ?? 1;
+  const cleanTitle = sanitizePlainText(params.title || factor.label, 120) || factor.label;
+  const cleanNotes = params.notes ? sanitizePlainText(params.notes, 240) : '';
+  const estimatedCo2SavedKg =
+    params.customCo2Kg !== undefined ? round2(params.customCo2Kg) : round2(quantity * factor.co2KgPerUnit);
+
+  return {
+    id: generateTrackedActionId(),
+    category: params.category,
+    title: cleanTitle,
+    quantity,
+    unit: factor.defaultUnit,
+    dateIso: params.dateIso ?? formatLocalDateIso(),
+    estimatedCo2SavedKg,
+    assumptionNote: factor.assumptionSummary,
+    notes: cleanNotes || undefined,
+  };
+}
+
+/**
+ * Zero-dependency client-side validator + factory for the Personal Impact Tracker form.
+ */
+export function validateTrackedActionForm(input: {
+  category: ActionCategory;
+  title: string;
+  quantity: string;
+  dateIso: string;
+  notes: string;
+}): TrackedActionValidationResult {
+  const factor = ACTION_ESTIMATE_FACTORS[input.category];
+  const cleanTitle = sanitizePlainText(input.title || factor.label, 120);
+  const numQty = Number(input.quantity);
+
+  if (cleanTitle.length < 2) {
+    return { ok: false, error: 'Action description must be at least 2 characters.' };
+  }
+  if (!Number.isFinite(numQty) || numQty <= 0 || numQty > 1000) {
+    return { ok: false, error: 'Quantity must be a positive number up to 1000.' };
+  }
+  if (Number.isNaN(Date.parse(input.dateIso))) {
+    return { ok: false, error: 'Please choose a valid completion date.' };
+  }
+
+  return {
+    ok: true,
+    action: createTrackedAction({
+      category: input.category,
+      title: cleanTitle,
+      quantity: numQty,
+      dateIso: input.dateIso,
+      notes: input.notes,
+    }),
+  };
 }
 
 function createEmptyCategoryBreakdown(): Record<ActionCategory, { count: number; co2Kg: number }> {

@@ -18,14 +18,24 @@ export class ApiClientError extends Error {
   }
 }
 
+export function isAbortError(err: unknown): boolean {
+  return err instanceof DOMException && err.name === 'AbortError';
+}
+
+function extractErrorMessage(payload: unknown, fallbackStatus: number): string {
+  if (typeof payload === 'object' && payload !== null && 'error' in payload) {
+    const errorField = (payload as { error?: unknown }).error;
+    if (typeof errorField === 'string' && errorField.trim().length > 0) {
+      return errorField;
+    }
+  }
+  return `Request failed with status ${fallbackStatus}`;
+}
+
 async function parseJsonResponse<T>(response: Response): Promise<T> {
-  const payload = await response.json().catch(() => ({}));
+  const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    const message =
-      typeof payload?.error === 'string'
-        ? payload.error
-        : `Request failed with status ${response.status}`;
-    throw new ApiClientError(message, response.status);
+    throw new ApiClientError(extractErrorMessage(payload, response.status), response.status);
   }
   return payload as T;
 }

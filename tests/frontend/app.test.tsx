@@ -776,6 +776,70 @@ describe('AIRWISE Frontend, E2E User Journey & WCAG 2.2 AA Accessibility', () =>
       });
     }
   });
+
+  it('preserves valid heading hierarchy (h1 -> h2 -> h3) and zero axe-core violations in DailyPlannerView when a routine is generated', async () => {
+    setupMockFetch();
+    const user = userEvent.setup();
+    const { container } = render(<App />);
+
+    await screen.findByText('268');
+    await user.click(screen.getByRole('button', { name: /^Daily Planner$/i }));
+    await screen.findByText(/AI Personalized Daily Routine Planner/i);
+
+    await user.click(screen.getByRole('button', { name: /Generate daily routine/i }));
+    await screen.findByText(/Seal windows during morning smog/i);
+
+    expect(screen.getByRole('heading', { level: 2, name: /^Morning$/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: /^Afternoon$/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: /^Evening$/i })).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { level: 3, name: /Seal windows during morning smog/i })
+    ).toBeInTheDocument();
+
+    const headingLevels = Array.from(container.querySelectorAll('h1, h2, h3, h4')).map((el) =>
+      Number(el.tagName[1])
+    );
+    expect(headingLevels[0]).toBe(1);
+    for (let i = 1; i < headingLevels.length; i++) {
+      expect(headingLevels[i] - headingLevels[i - 1]).toBeLessThanOrEqual(1);
+    }
+    expect((await axe(container)).violations).toEqual([]);
+  });
+
+  it('shows AQI suitability note in SustainableChoicesView for US EPA Unhealthy readings (AQI 175, severityLevel 4)', async () => {
+    const usEpaSnapshot: AirQualitySnapshot = {
+      ...MOCK_SNAPSHOT,
+      standard: 'US_EPA',
+      aqi: 175,
+      category: {
+        ...MOCK_SNAPSHOT.category,
+        label: 'Unhealthy',
+        rangeLabel: '151–200',
+        severityLevel: 4,
+      },
+    };
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('/api/locations/presets')) {
+        return new Response(JSON.stringify({ locations: [usEpaSnapshot.location] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify(usEpaSnapshot), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+    const user = userEvent.setup();
+    render(<App />);
+
+    await screen.findByText('175');
+    await user.click(screen.getByRole('button', { name: /^Sustainable Choices$/i }));
+    await screen.findByText(/Sustainable Alternatives Finder/i);
+
+    expect(await screen.findByText(/AQI suitability note \(New Delhi, AQI 175\)/i)).toBeInTheDocument();
+  });
 });
 
 

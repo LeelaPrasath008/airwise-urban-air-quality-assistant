@@ -45,6 +45,10 @@ export const AirQualityQuerySchema = z.object({
     .optional()
     .transform((s) => (s ? s.toUpperCase() : undefined)),
   standard: z.enum(['INDIA_CPCB', 'US_EPA']).optional(),
+  refresh: z
+    .string()
+    .optional()
+    .transform((s) => s === 'true'),
 });
 
 export const LifestyleProfileSchema = z.object({

@@ -1,10 +1,88 @@
 import { memo, useMemo, useState } from 'react';
 import { classifyAQI } from '../shared/aqi.ts';
-import type { AQIStandard, HourlyAirPoint } from '../shared/types.ts';
+import type { AQICategoryMeta, AQIStandard, HourlyAirPoint } from '../shared/types.ts';
 
 interface AQIChartProps {
   points: HourlyAirPoint[];
   standard: AQIStandard;
+}
+
+const CHART_WIDTH = 680;
+const CHART_HEIGHT = 210;
+const PAD_LEFT = 38;
+const PAD_RIGHT = 16;
+const PAD_TOP = 18;
+const PAD_BOTTOM = 32;
+const PLOT_WIDTH = CHART_WIDTH - PAD_LEFT - PAD_RIGHT;
+const PLOT_HEIGHT = CHART_HEIGHT - PAD_TOP - PAD_BOTTOM;
+const GRID_FRACTIONS = [0, 0.5, 1] as const;
+
+interface PlottedPoint {
+  readonly point: HourlyAirPoint;
+  readonly category: AQICategoryMeta;
+  readonly cx: number;
+  readonly cy: number;
+  readonly showLabel: boolean;
+}
+
+interface ChartGeometry {
+  readonly plottedPoints: readonly PlottedPoint[];
+  readonly chartCeiling: number;
+  readonly linePath: string;
+  readonly areaPath: string;
+  readonly forecastStartIdx: number;
+  readonly minPoint: HourlyAirPoint;
+  readonly maxPoint: HourlyAirPoint;
+  readonly gridLines: ReadonlyArray<{ readonly value: number; readonly y: number }>;
+}
+
+function buildChartGeometry(points: readonly HourlyAirPoint[], standard: AQIStandard): ChartGeometry | null {
+  if (points.length === 0) return null;
+
+  const maxVal = Math.max(100, ...points.map((p) => p.aqi));
+  const chartCeiling = Math.ceil(maxVal / 50) * 50;
+
+  const getX = (idx: number) =>
+    PAD_LEFT + (points.length === 1 ? PLOT_WIDTH / 2 : (idx / (points.length - 1)) * PLOT_WIDTH);
+  const getY = (aqi: number) =>
+    PAD_TOP + PLOT_HEIGHT - (Math.min(aqi, chartCeiling) / chartCeiling) * PLOT_HEIGHT;
+
+  const plottedPoints: PlottedPoint[] = points.map((point, idx) => ({
+    point,
+    category: classifyAQI(point.aqi, standard),
+    cx: getX(idx),
+    cy: getY(point.aqi),
+    showLabel: idx % 4 === 0 || idx === points.length - 1,
+  }));
+
+  const linePath = plottedPoints
+    .map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${pt.cx.toFixed(1)} ${pt.cy.toFixed(1)}`)
+    .join(' ');
+
+  const baselineY = (PAD_TOP + PLOT_HEIGHT).toFixed(1);
+  const firstX = plottedPoints[0].cx.toFixed(1);
+  const lastX = plottedPoints[plottedPoints.length - 1].cx.toFixed(1);
+  const areaPath = `${linePath} L ${lastX} ${baselineY} L ${firstX} ${baselineY} Z`;
+
+  const forecastStartIdx = points.findIndex((p) => p.isForecast);
+  const minPoint = points.reduce((min, p) => (p.aqi < min.aqi ? p : min), points[0]);
+  const maxPoint = points.reduce((max, p) => (p.aqi > max.aqi ? p : max), points[0]);
+
+  const gridLines = GRID_FRACTIONS.map((fraction) => {
+    const value = Math.round(chartCeiling * fraction);
+    return { value, y: getY(value) };
+  });
+
+  return {
+    plottedPoints,
+    chartCeiling,
+    linePath,
+    areaPath,
+    forecastStartIdx,
+    minPoint,
+    maxPoint,
+    gridLines,
+  };
 }
 
 export const AQIChart = memo(function AQIChart({ points, standard }: AQIChartProps) {
@@ -14,8 +92,9 @@ export const AQIChart = memo(function AQIChart({ points, standard }: AQIChartPro
   });
 
   const safePoints = useMemo(() => points.slice(0, 24), [points]);
+  const geometry = useMemo(() => buildChartGeometry(safePoints, standard), [safePoints, standard]);
 
-  if (safePoints.length === 0) {
+  if (!geometry) {
     return (
       <div className="py-10 text-center text-sm text-[#5E7068]">
         Hourly pollution trend data is currently unavailable for this location.
@@ -23,36 +102,12 @@ export const AQIChart = memo(function AQIChart({ points, standard }: AQIChartPro
     );
   }
 
-  const maxVal = Math.max(100, ...safePoints.map((p) => p.aqi));
-  const chartCeiling = Math.ceil(maxVal / 50) * 50;
-  const activeIdx = Math.min(selectedIndex, safePoints.length - 1);
-  const activePoint = safePoints[activeIdx];
-  const activeCategory = classifyAQI(activePoint.aqi, standard);
-
-  const width = 680;
-  const height = 210;
-  const padLeft = 38;
-  const padRight = 16;
-  const padTop = 18;
-  const padBottom = 32;
-  const plotW = width - padLeft - padRight;
-  const plotH = height - padTop - padBottom;
-
-  const getX = (idx: number) =>
-    padLeft + (safePoints.length === 1 ? plotW / 2 : (idx / (safePoints.length - 1)) * plotW);
-  const getY = (aqi: number) => padTop + plotH - (Math.min(aqi, chartCeiling) / chartCeiling) * plotH;
-
-  const linePath = safePoints
-    .map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${getX(idx).toFixed(1)} ${getY(p.aqi).toFixed(1)}`)
-    .join(' ');
-
-  const areaPath = `${linePath} L ${getX(safePoints.length - 1).toFixed(1)} ${(
-    padTop + plotH
-  ).toFixed(1)} L ${getX(0).toFixed(1)} ${(padTop + plotH).toFixed(1)} Z`;
-
-  const forecastStartIdx = safePoints.findIndex((p) => p.isForecast);
-  const minPoint = safePoints.reduce((min, p) => (p.aqi < min.aqi ? p : min), safePoints[0]);
-  const maxPoint = safePoints.reduce((max, p) => (p.aqi > max.aqi ? p : max), safePoints[0]);
+  const { plottedPoints, linePath, areaPath, forecastStartIdx, minPoint, maxPoint, gridLines } =
+    geometry;
+  const activeIdx = Math.min(selectedIndex, plottedPoints.length - 1);
+  const activePlotted = plottedPoints[activeIdx];
+  const activePoint = activePlotted.point;
+  const activeCategory = activePlotted.category;
 
   return (
     <div className="space-y-4">
@@ -87,7 +142,7 @@ export const AQIChart = memo(function AQIChart({ points, standard }: AQIChartPro
 
       <div className="w-full overflow-x-auto">
         <svg
-          viewBox={`0 0 ${width} ${height}`}
+          viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
           role="img"
           aria-label={`24-hour AQI trend from ${safePoints[0].hourLabel} to ${
             safePoints[safePoints.length - 1].hourLabel
@@ -104,48 +159,44 @@ export const AQIChart = memo(function AQIChart({ points, standard }: AQIChartPro
           </defs>
 
           {/* Horizontal reference gridlines */}
-          {[0, 0.5, 1].map((fraction) => {
-            const val = Math.round(chartCeiling * fraction);
-            const y = getY(val);
-            return (
-              <g key={fraction}>
-                <line
-                  x1={padLeft}
-                  y1={y}
-                  x2={width - padRight}
-                  y2={y}
-                  stroke="#E2E8E5"
-                  strokeWidth="1"
-                />
-                <text
-                  x={padLeft - 8}
-                  y={y + 4}
-                  textAnchor="end"
-                  fill="#5E7068"
-                  fontSize="11"
-                  fontFamily="IBM Plex Mono, monospace"
-                >
-                  {val}
-                </text>
-              </g>
-            );
-          })}
+          {gridLines.map((line) => (
+            <g key={line.value}>
+              <line
+                x1={PAD_LEFT}
+                y1={line.y}
+                x2={CHART_WIDTH - PAD_RIGHT}
+                y2={line.y}
+                stroke="#E2E8E5"
+                strokeWidth="1"
+              />
+              <text
+                x={PAD_LEFT - 8}
+                y={line.y + 4}
+                textAnchor="end"
+                fill="#5E7068"
+                fontSize="11"
+                fontFamily="IBM Plex Mono, monospace"
+              >
+                {line.value}
+              </text>
+            </g>
+          ))}
 
           {/* Forecast divider line */}
           {forecastStartIdx > 0 && (
             <g>
               <line
-                x1={getX(forecastStartIdx)}
-                y1={padTop}
-                x2={getX(forecastStartIdx)}
-                y2={padTop + plotH}
+                x1={plottedPoints[forecastStartIdx].cx}
+                y1={PAD_TOP}
+                x2={plottedPoints[forecastStartIdx].cx}
+                y2={PAD_TOP + PLOT_HEIGHT}
                 stroke="#94A39D"
                 strokeDasharray="4 4"
                 strokeWidth="1"
               />
               <text
-                x={getX(forecastStartIdx) + 6}
-                y={padTop + 11}
+                x={plottedPoints[forecastStartIdx].cx + 6}
+                y={PAD_TOP + 11}
                 fill="#5E7068"
                 fontSize="10"
                 fontFamily="DM Sans, sans-serif"
@@ -167,33 +218,30 @@ export const AQIChart = memo(function AQIChart({ points, standard }: AQIChartPro
           />
 
           {/* Pointer-interactive chart markers (non-focusable inside role=img; keyboard control provided via slider below) */}
-          {safePoints.map((pt, idx) => {
-            const cx = getX(idx);
-            const cy = getY(pt.aqi);
-            const ptCat = classifyAQI(pt.aqi, standard);
+          {plottedPoints.map((plotted, idx) => {
             const isSelected = idx === activeIdx;
-            const showLabel = idx % 4 === 0 || idx === safePoints.length - 1;
+            const barColor = plotted.category.barColorHex;
 
             return (
-              <g key={`${pt.timeIso}-${idx}`}>
-                {showLabel && (
+              <g key={`${plotted.point.timeIso}-${idx}`}>
+                {plotted.showLabel && (
                   <text
-                    x={cx}
-                    y={height - 8}
+                    x={plotted.cx}
+                    y={CHART_HEIGHT - 8}
                     textAnchor="middle"
                     fill="#5E7068"
                     fontSize="10.5"
                     fontFamily="IBM Plex Mono, monospace"
                   >
-                    {pt.hourLabel}
+                    {plotted.point.hourLabel}
                   </text>
                 )}
                 <circle
-                  cx={cx}
-                  cy={cy}
+                  cx={plotted.cx}
+                  cy={plotted.cy}
                   r={isSelected ? 5.5 : 3.2}
-                  fill={isSelected ? ptCat.barColorHex : '#FFFFFF'}
-                  stroke={ptCat.barColorHex}
+                  fill={isSelected ? barColor : '#FFFFFF'}
+                  stroke={barColor}
                   strokeWidth={isSelected ? 2.5 : 2}
                   onClick={() => setSelectedIndex(idx)}
                   onMouseEnter={() => setSelectedIndex(idx)}

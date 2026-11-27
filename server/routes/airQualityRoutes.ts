@@ -48,7 +48,7 @@ export function createAirQualityRouter(): Router {
         return;
       }
 
-      const bypassCache = req.query.refresh === 'true';
+      const bypassCache = parsed.data.refresh;
 
       const snapshot = await getAirQualitySnapshot({
         latitude: parsed.data.lat,

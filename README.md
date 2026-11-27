@@ -35,7 +35,7 @@ AIRWISE combines deterministic environmental science with structured server-side
 9. **Smart Contextual Alerts**: User-configurable severity threshold and forecast-spike alert banner (`aria-live`) with accessible preferences modal.
 
 ## 6. Technology Stack
-- **Frontend**: React 19, TypeScript (strict mode with `noUnusedLocals` & `noUnusedParameters`), Tailwind CSS v4, Lucide icons, Vite 8 (Rolldown with vendor chunk splitting & `React.lazy` module splitting)
+- **Frontend**: React 19, TypeScript (strict mode with `noUnusedLocals`, `noUnusedParameters`, `noImplicitReturns`, `noImplicitOverride`), Tailwind CSS v4, Lucide icons, Vite 8 (Rolldown with vendor chunk splitting & `React.lazy` module splitting)
 - **Backend**: Node.js, Express 4, Helmet security headers, `express-rate-limit`, Zod runtime validation
 - **AI**: `@google/genai` (`gemini-4-hydrogen`, server-side only) with structured JSON output validation and deterministic fallback
 - **External Data**: Open-Meteo Air Quality API, Open-Meteo Weather Forecast API, Open-Meteo Geocoding API
@@ -46,7 +46,7 @@ AIRWISE combines deterministic environmental science with structured server-side
 ├── server.ts                                 # Express + Vite dev / immutable-asset prod entry point (port 3000)
 ├── server/
 │   ├── app.ts                                # Express composition entry point
-│   ├── cache.ts                              # Bounded TTL in-memory cache with FIFO/capacity eviction
+│   ├── cache.ts                              # Bounded TTL in-memory cache with LRU & expired-entry pruning
 │   ├── middleware/
 │   │   ├── security.ts                       # Helmet (prod/dev CSP), strict CORS, trust proxy, rate limiters
 │   │   └── errorHandlers.ts                  # JSON parse (400), payload limit (413), API 404 & safe 500 handlers
@@ -56,31 +56,36 @@ AIRWISE combines deterministic environmental science with structured server-side
 │   │   └── aiRoutes.ts                       # /api/routine and /api/ai/chat with AI rate limiting
 │   └── services/
 │       ├── airQualityService.ts              # Snapshot caching, in-flight deduplication, cooldown & orchestration
-│       ├── airQuality/                       # upstreamClient.ts, snapshotMapper.ts, fallback.ts
+│       ├── airQuality/                       # upstreamClient.ts (Zod-validated), snapshotMapper.ts, fallback.ts
 │       ├── aiService.ts                      # Server-side @google/genai orchestration + fallback routing
 │       └── ai/                               # client.ts, schemas.ts (static instructions/delimiters), ruleBasedFallback.ts
 ├── src/
 │   ├── App.tsx                               # Application state, modals & lazy-loaded module routing
 │   ├── shared/
 │   │   ├── types.ts                          # Shared TypeScript domain contracts
-│   │   ├── aqi.ts                            # Exact 6-pollutant Indian CPCB & US EPA AQI breakpoint math
+│   │   ├── aqi.ts                            # AQI calculation, classification & alert evaluation engine
+│   │   ├── aqi/                              # Immutable CPCB & US EPA breakpoints and category band tables
 │   │   ├── sanitize.ts                       # Zero-dependency plain-text sanitizer shared by client & server
 │   │   ├── sustainability.ts                 # Backward-compatible barrel for split sustainability domain modules
 │   │   ├── sustainability/                   # Focused factors, alternatives, community, indoor & impact modules
-│   │   └── validation.ts                     # Zod request schemas
-│   ├── services/api.ts                       # Frontend HTTP client with AbortSignal & no-store refresh bypass
+│   │   └── validation.ts                     # Zod request schemas (server-only)
+│   ├── services/api.ts                       # Frontend HTTP client with AbortSignal, isAbortError & no-store refresh
 │   ├── hooks/                                # useAirQualityData, useToast, useLocalStorage, useDebounce, useDialogFocus
 │   └── components/
 │       ├── layout/AppShell.tsx               # Skip link, desktop sidebar, mobile drawer, topbar & accessible toast
+│       ├── dashboard/                        # AqiHeroCard, DashboardQuickLinks & DashboardStatusStates
+│       ├── planner/                          # LifestyleProfileForm & RoutinePeriodSection
+│       ├── impact/                           # ImpactActionForm, ImpactProgressSidebar & ImpactActionsTable
+│       ├── indoor/                           # IndoorAuditForm
 │       ├── ModuleErrorBoundary.tsx           # Safe error boundary & recovery UI for lazy-loaded modules
 │       └── ...                               # AQIChart, OnboardingHero, PollutantTelemetryCard, modals & 7 modules
 └── tests/
-    ├── unit/domain.test.ts                   # 18 domain, AQI breakpoint/boundary, cache & validation unit tests
+    ├── unit/domain.test.ts                   # 22 domain, AQI breakpoint/alert, cache LRU & validation unit tests
     ├── unit/accessibility.test.ts            # 2 W3C WCAG 2.2 AA color-contrast unit tests
-    ├── unit/aiService.test.ts                # 12 static-instruction isolation, mocked Gemini & fallback unit tests
-    ├── unit/airQualityService.test.ts        # 4 air-quality mapping, caching, deduplication & fallback unit tests
+    ├── unit/aiService.test.ts                # 13 static-instruction isolation, mocked Gemini & fallback unit tests
+    ├── unit/airQualityService.test.ts        # 5 air-quality Zod parsing, caching, deduplication & fallback unit tests
     ├── integration/api.test.ts               # 15 API, cache headers, CORS, CSP, proxy & rate-limit integration tests
-    ├── frontend/app.test.tsx                 # 12 E2E 7-module journey, AppShell, focus-trap, motion & axe-core tests
+    ├── frontend/app.test.tsx                 # 14 E2E 7-module journey, AppShell, focus-trap, headings & axe-core tests
     ├── frontend/reliability.test.tsx         # 8 focus stability, non-blocking refresh, storage & geolocation tests
     └── frontend/hooksAndBoundary.test.tsx    # 6 useToast, useAirQualityData & ModuleErrorBoundary regression tests
 ```
@@ -126,7 +131,7 @@ See [TESTING.md](./TESTING.md) for the full test matrix.
 # Strict TypeScript type-checking via `tsc --noEmit` (noUnusedLocals & noUnusedParameters enabled)
 npm run lint
 
-# Run all 77 automated tests across 8 suites (unit, WCAG contrast, AI/AQ services, API/security, E2E & axe-core)
+# Run all 85 automated tests across 8 suites (unit, WCAG contrast, AI/AQ services, API/security, E2E & axe-core)
 npm test
 
 # Verify production bundle

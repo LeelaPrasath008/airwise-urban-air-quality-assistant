@@ -215,6 +215,35 @@ describe('AI output validation and rule-based fallback', () => {
     expect(res.reply).toContain('demonstration AQI data');
     expect(res.fallbackNotice).toContain('rule-based');
   });
+
+  it('uses standard-aware severity classification for US EPA Unhealthy AQI (151-200) in rule-based fallbacks', async () => {
+    delete process.env.GEMINI_API_KEY;
+
+    const usEpaRoutine = await generatePersonalizedRoutine({
+      ...SAMPLE_ROUTINE_INPUT,
+      locationName: 'Los Angeles, United States',
+      standard: 'US_EPA',
+      aqi: 175,
+      categoryLabel: 'Unhealthy',
+      pm25: 98,
+    });
+    expect(usEpaRoutine.source).toBe('rule_based_fallback');
+    expect(usEpaRoutine.morning[0].title.toLowerCase()).toContain('keep morning windows sealed');
+
+    const usEpaChat = await generateAssistantReply({
+      ...SAMPLE_CHAT_INPUT,
+      context: {
+        ...SAMPLE_CHAT_INPUT.context,
+        locationName: 'Los Angeles, United States',
+        standard: 'US_EPA',
+        aqi: 175,
+        categoryLabel: 'Unhealthy',
+        pm25: 98,
+      },
+    });
+    expect(usEpaChat.source).toBe('rule_based_fallback');
+    expect(usEpaChat.reply).toContain('NOT advisable');
+  });
 });
 
 describe('AI system-instruction isolation & mocked Gemini orchestration', () => {

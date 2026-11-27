@@ -100,8 +100,8 @@ export function SustainableChoicesView({
         </div>
       </div>
 
-      {/* Contextual AQI suitability note for active travel */}
-      {snapshot && snapshot.aqi > 200 && (
+      {/* Contextual AQI suitability note for active travel (standard-aware: CPCB Poor / US EPA Unhealthy or worse) */}
+      {snapshot && snapshot.category.severityLevel >= 4 && (
         <div
           role="note"
           className="rounded-xl bg-[#FFF7ED] border border-[#FDBA74] px-5 py-3.5 text-sm text-[#9A3412]"

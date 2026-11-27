@@ -1,4 +1,5 @@
-import type { IndoorAuditInput, IndoorRecommendation } from '../types.ts';
+import { classifyAQI } from '../aqi.ts';
+import type { AQIStandard, IndoorAuditInput, IndoorRecommendation } from '../types.ts';
 
 export type VentilationStatus = 'close_windows' | 'brief_window' | 'open_windows';
 
@@ -36,13 +37,16 @@ function calculateRecommendedCadr(roomAreaSqFt: number): number {
 
 function resolveVentilationGuidance(
   outdoorAqi: number,
-  bestVentWindow: VentilationWindowInfo
+  bestVentWindow: VentilationWindowInfo,
+  standard: AQIStandard
 ): {
   ventilationStatus: VentilationStatus;
   ventilationHeadline: string;
   ventilationExplanation: string;
 } {
-  if (outdoorAqi > 150) {
+  const { severityLevel } = classifyAQI(outdoorAqi, standard);
+
+  if (severityLevel >= 4 || outdoorAqi > 150) {
     return {
       ventilationStatus: 'close_windows',
       ventilationHeadline: 'Keep windows closed — outdoor ventilation will worsen indoor PM2.5',
@@ -54,7 +58,7 @@ function resolveVentilationGuidance(
     };
   }
 
-  if (outdoorAqi > 90) {
+  if (severityLevel >= 3 || outdoorAqi > 90) {
     return {
       ventilationStatus: 'brief_window',
       ventilationHeadline: 'Use timed, selective ventilation only during cleaner hours',
@@ -114,11 +118,12 @@ function buildKitchenRecommendation(input: IndoorAuditInput): IndoorRecommendati
 export function generateIndoorRecommendations(
   input: IndoorAuditInput,
   outdoorAqi: number,
-  bestVentWindow: VentilationWindowInfo
+  bestVentWindow: VentilationWindowInfo,
+  standard: AQIStandard = 'INDIA_CPCB'
 ): IndoorAirPlan {
   const recommendedCadrM3h = calculateRecommendedCadr(input.roomAreaSqFt);
   const { ventilationStatus, ventilationHeadline, ventilationExplanation } =
-    resolveVentilationGuidance(outdoorAqi, bestVentWindow);
+    resolveVentilationGuidance(outdoorAqi, bestVentWindow, standard);
 
   const recommendations: IndoorRecommendation[] = [
     {
@@ -149,7 +154,7 @@ export function generateIndoorRecommendations(
         : `Size a True HEPA (H13/H14) purifier for your ${input.roomAreaSqFt} sq ft space`,
       evidenceTier: 'evidence_based',
       evidenceSource: 'EPA Guide to Air Cleaners in the Home & ASHRAE Filtration Guidance',
-      priority: outdoorAqi > 150 ? 'high' : 'medium',
+      priority: ventilationStatus === 'close_windows' ? 'high' : 'medium',
       action: input.hasHepaPurifier
         ? `Run your HEPA unit continuously on medium/auto (target CADR ~${recommendedCadrM3h} m³/h for ${input.roomAreaSqFt} sq ft) with doors closed.`
         : `If purchasing a purifier, look for True HEPA (H13/H14) mechanical filtration with CADR at least ${recommendedCadrM3h} m³/h and zero ozone generation.`,

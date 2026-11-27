@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertSettingsModal,
   SmartAlertBanner,
@@ -11,7 +11,7 @@ import { useAirQualityData } from './hooks/useAirQualityData.ts';
 import { useLocalStorage } from './hooks/useLocalStorage.ts';
 import { useToast } from './hooks/useToast.ts';
 import { getDefaultStandardForCountry } from './shared/aqi.ts';
-import { ACTION_ESTIMATE_FACTORS } from './shared/sustainability.ts';
+import { createTrackedAction } from './shared/sustainability.ts';
 import type {
   ActionCategory,
   AlertPreferences,
@@ -118,6 +118,18 @@ export default function App() {
   const [locationModalOpen, setLocationModalOpen] = useState(false);
   const [alertModalOpen, setAlertModalOpen] = useState(false);
   const [dismissedAlertKey, setDismissedAlertKey] = useState<string | null>(null);
+  const joinedChallengesRef = useRef(joinedChallenges);
+
+  useEffect(() => {
+    joinedChallengesRef.current = joinedChallenges;
+  }, [joinedChallenges]);
+
+  const openLocationModal = useCallback(() => setLocationModalOpen(true), []);
+  const closeLocationModal = useCallback(() => setLocationModalOpen(false), []);
+  const openAlertModal = useCallback(() => setAlertModalOpen(true), []);
+  const closeAlertModal = useCallback(() => setAlertModalOpen(false), []);
+  const returnToDashboard = useCallback(() => setActiveSection('dashboard'), []);
+  const dismissOnboarding = useCallback(() => setShowOnboarding(false), [setShowOnboarding]);
 
   const handleSelectLocation = useCallback(
     (nextLoc: GeoLocation) => {
@@ -139,18 +151,7 @@ export default function App() {
 
   const handleQuickLog = useCallback(
     (title: string, category: ActionCategory, customCo2?: number) => {
-      const factor = ACTION_ESTIMATE_FACTORS[category];
-      const newAction: TrackedAction = {
-        id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        category,
-        title,
-        quantity: 1,
-        unit: factor.defaultUnit,
-        dateIso: new Date().toISOString().slice(0, 10),
-        estimatedCo2SavedKg: customCo2 ?? factor.co2KgPerUnit,
-        assumptionNote: factor.assumptionSummary,
-      };
-      handleAddAction(newAction);
+      handleAddAction(createTrackedAction({ category, title, customCo2Kg: customCo2 }));
     },
     [handleAddAction]
   );
@@ -165,13 +166,13 @@ export default function App() {
 
   const handleToggleCommunityJoin = useCallback(
     (id: string) => {
-      const exists = joinedChallenges.includes(id);
+      const exists = joinedChallengesRef.current.includes(id);
       setJoinedChallenges((prev) =>
         prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
       );
       showToast(exists ? 'Removed community pledge' : 'Joined household community pledge');
     },
-    [joinedChallenges, setJoinedChallenges, showToast]
+    [setJoinedChallenges, showToast]
   );
 
   return (
@@ -181,8 +182,8 @@ export default function App() {
         onSelectSection={setActiveSection}
         locationName={location.name}
         snapshot={snapshot}
-        onOpenLocationModal={() => setLocationModalOpen(true)}
-        onOpenAlertModal={() => setAlertModalOpen(true)}
+        onOpenLocationModal={openLocationModal}
+        onOpenAlertModal={openAlertModal}
         toastMessage={toastMessage}
         onDismissToast={dismissToast}
       >
@@ -192,8 +193,8 @@ export default function App() {
             snapshot={snapshot}
             preferences={alertPrefs}
             dismissedKey={dismissedAlertKey}
-            onDismiss={(key) => setDismissedAlertKey(key)}
-            onOpenSettings={() => setAlertModalOpen(true)}
+            onDismiss={setDismissedAlertKey}
+            onOpenSettings={openAlertModal}
           />
         )}
 
@@ -204,19 +205,19 @@ export default function App() {
             loading={aqLoading}
             error={aqError}
             standard={standard}
-            onChangeStandard={(std) => setStandard(std)}
-            onOpenLocationModal={() => setLocationModalOpen(true)}
+            onChangeStandard={setStandard}
+            onOpenLocationModal={openLocationModal}
             onRefresh={handleRefreshAirQuality}
-            onNavigate={(sec) => setActiveSection(sec)}
+            onNavigate={setActiveSection}
             showOnboarding={showOnboarding}
-            onDismissOnboarding={() => setShowOnboarding(false)}
+            onDismissOnboarding={dismissOnboarding}
           />
         )}
 
         {activeSection !== 'dashboard' && (
           <ModuleErrorBoundary
             resetKey={activeSection}
-            onReturnToDashboard={() => setActiveSection('dashboard')}
+            onReturnToDashboard={returnToDashboard}
           >
             <Suspense fallback={<ModuleLoadingFallback />}>
               {activeSection === 'planner' && (
@@ -226,7 +227,7 @@ export default function App() {
                   onUpdateProfile={setProfile}
                   routine={routine}
                   onUpdateRoutine={setRoutine}
-                  onLogQuickAction={(title, cat) => handleQuickLog(title, cat)}
+                  onLogQuickAction={handleQuickLog}
                 />
               )}
 
@@ -235,7 +236,7 @@ export default function App() {
               {activeSection === 'alternatives' && (
                 <SustainableChoicesView
                   snapshot={snapshot}
-                  onLogAlternative={(title, cat, co2) => handleQuickLog(title, cat, co2)}
+                  onLogAlternative={handleQuickLog}
                 />
               )}
 
@@ -269,7 +270,7 @@ export default function App() {
       {/* Location Selector Dialog */}
       <LocationSelectorModal
         open={locationModalOpen}
-        onClose={() => setLocationModalOpen(false)}
+        onClose={closeLocationModal}
         currentLocation={location}
         presets={presets}
         onSelectLocation={handleSelectLocation}
@@ -278,7 +279,7 @@ export default function App() {
       {/* Smart Alert Preferences Dialog */}
       <AlertSettingsModal
         open={alertModalOpen}
-        onClose={() => setAlertModalOpen(false)}
+        onClose={closeAlertModal}
         preferences={alertPrefs}
         onChange={setAlertPrefs}
       />

@@ -11,4 +11,12 @@ export {
   type VentilationStatus,
   type VentilationWindowInfo,
 } from './sustainability/indoor.ts';
-export { computeImpactSummary, type ImpactProgressSummary } from './sustainability/impact.ts';
+export {
+  computeImpactSummary,
+  createTrackedAction,
+  formatLocalDateIso,
+  validateTrackedActionForm,
+  type CreateTrackedActionParams,
+  type ImpactProgressSummary,
+  type TrackedActionValidationResult,
+} from './sustainability/impact.ts';

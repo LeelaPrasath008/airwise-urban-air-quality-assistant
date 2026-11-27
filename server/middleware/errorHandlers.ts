@@ -1,5 +1,14 @@
 import type { NextFunction, Request, Response } from 'express';
 
+interface HttpErrorShape {
+  status?: number;
+  type?: string;
+}
+
+function isHttpErrorShape(err: unknown): err is HttpErrorShape {
+  return typeof err === 'object' && err !== null;
+}
+
 /**
  * 404 handler for unknown API routes.
  */
@@ -16,13 +25,11 @@ export function apiErrorHandler(
   res: Response,
   _next: NextFunction
 ): void {
-  const errWithStatus = err as { status?: number; type?: string };
-  if (errWithStatus?.type === 'entity.too.large' || errWithStatus?.status === 413) {
+  if (isHttpErrorShape(err) && (err.type === 'entity.too.large' || err.status === 413)) {
     res.status(413).json({ error: 'Request payload exceeds the 32 KB limit.' });
     return;
   }
-  const isSyntaxError = err instanceof SyntaxError && errWithStatus?.status === 400;
-  if (isSyntaxError) {
+  if (err instanceof SyntaxError && isHttpErrorShape(err) && err.status === 400) {
     res.status(400).json({ error: 'Malformed JSON request body.' });
     return;
   }

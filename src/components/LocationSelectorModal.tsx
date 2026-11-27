@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { LocateFixed, MapPin, Search, X } from 'lucide-react';
 import { useDebounce } from '../hooks/useDebounce.ts';
 import { useDialogFocus } from '../hooks/useDialogFocus.ts';
-import { searchCities } from '../services/api.ts';
+import { isAbortError, searchCities } from '../services/api.ts';
 import type { GeoLocation } from '../shared/types.ts';
 
 interface LocationSelectorModalProps {
@@ -19,13 +19,23 @@ export function formatCoordinateRegion(lat: number, lon: number): string {
   return `${Math.abs(lat).toFixed(2)}°${latDir}, ${Math.abs(lon).toFixed(2)}°${lonDir}`;
 }
 
-export function LocationSelectorModal({
-  open,
+interface LocationSelectorDialogProps {
+  onClose: () => void;
+  currentLocation: GeoLocation;
+  presets: GeoLocation[];
+  onSelectLocation: (loc: GeoLocation) => void;
+}
+
+/**
+ * Mounted only while the modal is open so closing naturally resets transient search/geolocation
+ * state and cancels any pending async callbacks via unmount cleanup.
+ */
+function LocationSelectorDialog({
   onClose,
   currentLocation,
   presets,
   onSelectLocation,
-}: LocationSelectorModalProps) {
+}: LocationSelectorDialogProps) {
   const [query, setQuery] = useState('');
   const debouncedQuery = useDebounce(query, 300);
   const [results, setResults] = useState<GeoLocation[]>([]);
@@ -34,37 +44,28 @@ export function LocationSelectorModal({
   const [searchError, setSearchError] = useState<string | null>(null);
   const [geoStatus, setGeoStatus] = useState<'idle' | 'requesting' | 'error'>('idle');
   const [geoMessage, setGeoMessage] = useState<string | null>(null);
+
   const inputRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
-  const isOpenRef = useRef(open);
+  const mountedRef = useRef(true);
   const geoRequestIdRef = useRef(0);
   const queryRef = useRef(query);
 
-  useDialogFocus(open, dialogRef, onClose, inputRef);
+  useDialogFocus(true, dialogRef, onClose, inputRef);
 
   useEffect(() => {
     queryRef.current = query;
   }, [query]);
 
   useEffect(() => {
-    isOpenRef.current = open;
-    if (!open) {
-      geoRequestIdRef.current += 1;
-      setQuery('');
-      setResults([]);
-      setSourceLabel('');
-      setSearching(false);
-      setSearchError(null);
-      setGeoStatus('idle');
-      setGeoMessage(null);
-    }
+    mountedRef.current = true;
     return () => {
-      isOpenRef.current = false;
+      mountedRef.current = false;
+      geoRequestIdRef.current += 1;
     };
-  }, [open]);
+  }, []);
 
   useEffect(() => {
-    if (!open) return;
     const trimmed = debouncedQuery.trim();
     if (trimmed.length < 2 || queryRef.current.trim().length < 2) {
       setResults([]);
@@ -79,11 +80,13 @@ export function LocationSelectorModal({
 
     searchCities(trimmed, controller.signal)
       .then((res) => {
-        setResults(res.results);
-        setSourceLabel(res.source);
+        if (!controller.signal.aborted) {
+          setResults(res.results);
+          setSourceLabel(res.source);
+        }
       })
       .catch((err) => {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (controller.signal.aborted || isAbortError(err)) return;
         setSearchError(err instanceof Error ? err.message : 'Unable to search cities right now.');
       })
       .finally(() => {
@@ -93,14 +96,14 @@ export function LocationSelectorModal({
       });
 
     return () => controller.abort();
-  }, [debouncedQuery, open]);
-
-  if (!open) return null;
+  }, [debouncedQuery]);
 
   const handleUseBrowserLocation = () => {
     if (!navigator.geolocation) {
       setGeoStatus('error');
-      setGeoMessage('Browser geolocation is not supported on this device. Please search for your city above.');
+      setGeoMessage(
+        'Browser geolocation is not supported on this device. Please search for your city above.'
+      );
       return;
     }
 
@@ -110,7 +113,7 @@ export function LocationSelectorModal({
 
     navigator.geolocation.getCurrentPosition(
       (position) => {
-        if (!isOpenRef.current || geoRequestIdRef.current !== requestId) return;
+        if (!mountedRef.current || geoRequestIdRef.current !== requestId) return;
 
         // Round to 2 decimal places (~1.1 km) to avoid collecting precise street-level coordinates
         const lat = Math.round(position.coords.latitude * 100) / 100;
@@ -131,11 +134,13 @@ export function LocationSelectorModal({
         onClose();
       },
       (err) => {
-        if (!isOpenRef.current || geoRequestIdRef.current !== requestId) return;
+        if (!mountedRef.current || geoRequestIdRef.current !== requestId) return;
 
         setGeoStatus('error');
         if (err.code === err.PERMISSION_DENIED) {
-          setGeoMessage('Location permission was declined. You can search manually for any city below.');
+          setGeoMessage(
+            'Location permission was declined. You can search manually for any city below.'
+          );
         } else {
           setGeoMessage('Could not determine location. Please select a city manually.');
         }
@@ -184,7 +189,10 @@ export function LocationSelectorModal({
         <div className="p-6 space-y-5 max-h-[80vh] overflow-y-auto">
           {/* Manual city search */}
           <div>
-            <label htmlFor="city-search-input" className="block text-sm font-medium text-[#111C18] mb-1.5">
+            <label
+              htmlFor="city-search-input"
+              className="block text-sm font-medium text-[#111C18] mb-1.5"
+            >
               Search city or urban area
             </label>
             <div className="relative">
@@ -241,20 +249,27 @@ export function LocationSelectorModal({
               </div>
             )}
 
-            {!searching && debouncedQuery.trim().length >= 2 && results.length === 0 && !searchError && (
-              <p className="text-xs text-[#5E7068] mt-2">
-                No matching cities found for &ldquo;{debouncedQuery.trim()}&rdquo;. Try another spelling or pick a city below.
-              </p>
-            )}
+            {!searching &&
+              debouncedQuery.trim().length >= 2 &&
+              results.length === 0 &&
+              !searchError && (
+                <p className="text-xs text-[#5E7068] mt-2">
+                  No matching cities found for &ldquo;{debouncedQuery.trim()}&rdquo;. Try another
+                  spelling or pick a city below.
+                </p>
+              )}
           </div>
 
           {/* Privacy-respecting optional browser geolocation */}
           <div className="p-4 rounded-lg bg-[#F6F8F7] border border-[#E2E8E5]">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                <h3 className="text-sm font-semibold text-[#111C18]">Use approximate browser location</h3>
+                <h3 className="text-sm font-semibold text-[#111C18]">
+                  Use approximate browser location
+                </h3>
                 <p className="text-xs text-[#4A5B54] mt-0.5">
-                  Requires explicit browser permission. Coordinates are rounded to ~1 km and never stored on our server.
+                  Requires explicit browser permission. Coordinates are rounded to ~1 km and never
+                  stored on our server.
                 </p>
               </div>
               <button
@@ -279,10 +294,14 @@ export function LocationSelectorModal({
 
           {/* Quick preset cities */}
           <div>
-            <h3 className="text-sm font-semibold text-[#111C18] mb-2">Featured urban monitoring cities</h3>
+            <h3 className="text-sm font-semibold text-[#111C18] mb-2">
+              Featured urban monitoring cities
+            </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {presets.map((city) => {
-                const isSelected = city.name === currentLocation.name && city.countryCode === currentLocation.countryCode;
+                const isSelected =
+                  city.name === currentLocation.name &&
+                  city.countryCode === currentLocation.countryCode;
                 return (
                   <button
                     key={city.id}
@@ -310,5 +329,24 @@ export function LocationSelectorModal({
         </div>
       </div>
     </div>
+  );
+}
+
+export function LocationSelectorModal({
+  open,
+  onClose,
+  currentLocation,
+  presets,
+  onSelectLocation,
+}: LocationSelectorModalProps) {
+  if (!open) return null;
+
+  return (
+    <LocationSelectorDialog
+      onClose={onClose}
+      currentLocation={currentLocation}
+      presets={presets}
+      onSelectLocation={onSelectLocation}
+    />
   );
 }

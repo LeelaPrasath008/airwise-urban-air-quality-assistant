@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { AlertOctagon, CheckCircle2, ShieldCheck, Wind } from 'lucide-react';
 import { ResilientImage } from '../BrandMark.tsx';
+import { IndoorAuditForm } from '../indoor/IndoorAuditForm.tsx';
 import { findBestVentilationWindow } from '../../shared/aqi.ts';
 import { generateIndoorRecommendations } from '../../shared/sustainability.ts';
 import type { AirQualitySnapshot, IndoorAuditInput } from '../../shared/types.ts';
@@ -21,18 +22,21 @@ export function IndoorAirView({ snapshot }: IndoorAirViewProps) {
   });
 
   const outdoorAqi = snapshot?.aqi ?? 180;
+  const standard = snapshot?.standard ?? 'INDIA_CPCB';
   const bestVent = useMemo(
     () => findBestVentilationWindow(snapshot?.hourlyTrend ?? []),
     [snapshot?.hourlyTrend]
   );
 
   const plan = useMemo(
-    () => generateIndoorRecommendations(audit, outdoorAqi, bestVent),
-    [audit, outdoorAqi, bestVent]
+    () => generateIndoorRecommendations(audit, outdoorAqi, bestVent, standard),
+    [audit, outdoorAqi, bestVent, standard]
   );
 
   const evidenceBased = plan.recommendations.filter((r) => r.evidenceTier === 'evidence_based');
-  const generalPractical = plan.recommendations.filter((r) => r.evidenceTier === 'general_practical');
+  const generalPractical = plan.recommendations.filter(
+    (r) => r.evidenceTier === 'general_practical'
+  );
 
   return (
     <div className="space-y-6">
@@ -114,105 +118,7 @@ export function IndoorAirView({ snapshot }: IndoorAirViewProps) {
         </div>
       </div>
 
-      {/* Interactive Household Air Audit */}
-      <section
-        aria-label="Home environment setup"
-        className="bg-white border border-[#E2E8E5] rounded-xl p-6 space-y-5"
-      >
-        <div>
-          <h2 className="text-lg font-semibold text-[#111C18]">Customize for your home</h2>
-          <p className="text-xs text-[#5E7068]">
-            Adjust room size, cooking fuel, and indoor sources to update CADR targets and prioritized guidance immediately.
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div>
-            <label htmlFor="room-type-select" className="block text-sm font-medium text-[#111C18] mb-1">
-              Primary room focus
-            </label>
-            <select
-              id="room-type-select"
-              value={audit.roomType}
-              onChange={(e) =>
-                setAudit({ ...audit, roomType: e.target.value as IndoorAuditInput['roomType'] })
-              }
-              className="w-full px-3 py-2 text-sm border border-[#CBD5D0] rounded-lg bg-white text-[#111C18]"
-            >
-              <option value="living_room">Living room</option>
-              <option value="bedroom">Bedroom</option>
-              <option value="kitchen">Kitchen</option>
-              <option value="home_office">Home office / study</option>
-              <option value="whole_home">Whole apartment / home</option>
-            </select>
-          </div>
-
-          <div>
-            <label htmlFor="cooking-fuel-select" className="block text-sm font-medium text-[#111C18] mb-1">
-              Primary cooking fuel
-            </label>
-            <select
-              id="cooking-fuel-select"
-              value={audit.cookingFuel}
-              onChange={(e) =>
-                setAudit({
-                  ...audit,
-                  cookingFuel: e.target.value as IndoorAuditInput['cookingFuel'],
-                })
-              }
-              className="w-full px-3 py-2 text-sm border border-[#CBD5D0] rounded-lg bg-white text-[#111C18]"
-            >
-              <option value="lpg_gas">LPG / Piped natural gas</option>
-              <option value="induction_electric">Induction / electric stove</option>
-              <option value="biomass_solid">Wood, coal, or solid fuel</option>
-            </select>
-          </div>
-
-          <div className="sm:col-span-2">
-            <label htmlFor="room-area-range" className="flex items-center justify-between text-sm font-medium text-[#111C18] mb-1">
-              <span>Room floor area</span>
-              <span className="font-mono tabular-nums text-[#11382B]">{audit.roomAreaSqFt} sq ft</span>
-            </label>
-            <input
-              id="room-area-range"
-              type="range"
-              min={80}
-              max={600}
-              step={10}
-              value={audit.roomAreaSqFt}
-              onChange={(e) => setAudit({ ...audit, roomAreaSqFt: Number(e.target.value) })}
-              className="w-full accent-[#11382B]"
-            />
-            <div className="flex justify-between text-[11px] font-mono tabular-nums text-[#5E7068]">
-              <span>80 sq ft</span>
-              <span>300 sq ft</span>
-              <span>600 sq ft</span>
-            </div>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-[#E2E8E5]">
-          {[
-            { key: 'hasHepaPurifier' as const, label: 'True HEPA purifier available' },
-            { key: 'hasKitchenExhaust' as const, label: 'Ducted kitchen exhaust / chimney' },
-            { key: 'usesIncenseOrCandles' as const, label: 'Uses incense, dhoop, or candles' },
-            { key: 'dustyEnvironment' as const, label: 'High roadside dust / construction nearby' },
-          ].map((item) => (
-            <label
-              key={item.key}
-              className="flex items-center gap-2.5 text-sm text-[#111C18] cursor-pointer"
-            >
-              <input
-                type="checkbox"
-                checked={audit[item.key]}
-                onChange={(e) => setAudit({ ...audit, [item.key]: e.target.checked })}
-                className="h-4 w-4 accent-[#11382B]"
-              />
-              <span>{item.label}</span>
-            </label>
-          ))}
-        </div>
-      </section>
+      <IndoorAuditForm audit={audit} onChange={setAudit} />
 
       {/* Evidence-Based Recommendations */}
       <section aria-label="Evidence-based indoor air recommendations" className="space-y-3">
@@ -244,7 +150,10 @@ export function IndoorAirView({ snapshot }: IndoorAirViewProps) {
               <ul className="space-y-1.5 pt-2 border-t border-[#E2E8E5] text-xs text-[#4A5B54]">
                 {rec.implementationSteps.map((step, i) => (
                   <li key={i} className="flex items-start gap-2">
-                    <CheckCircle2 className="h-3.5 w-3.5 text-[#1F7A5C] shrink-0 mt-0.5" aria-hidden="true" />
+                    <CheckCircle2
+                      className="h-3.5 w-3.5 text-[#1F7A5C] shrink-0 mt-0.5"
+                      aria-hidden="true"
+                    />
                     <span>{step}</span>
                   </li>
                 ))}

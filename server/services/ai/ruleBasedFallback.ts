@@ -1,3 +1,4 @@
+import { classifyAQI } from '../../../src/shared/aqi.ts';
 import type { DailyRoutinePlan, RoutineRecommendation } from '../../../src/shared/types.ts';
 import type { AssistantChatInput, RoutineGenerationInput } from './schemas.ts';
 
@@ -154,8 +155,9 @@ export function buildRuleBasedRoutine(
   input: RoutineGenerationInput,
   fallbackReason: string
 ): DailyRoutinePlan {
-  const highPollution = input.aqi > 200;
-  const moderatePollution = input.aqi > 100 && input.aqi <= 200;
+  const { severityLevel } = classifyAQI(input.aqi, input.standard);
+  const highPollution = severityLevel >= 4;
+  const moderatePollution = severityLevel === 3;
 
   return {
     generatedAtIso: new Date().toISOString(),
@@ -177,9 +179,10 @@ function resolveChatTopicReply(input: AssistantChatInput): string {
   const q = input.message.toLowerCase();
   const { locationName, aqi, categoryLabel, pm25, pm10, standard } = input.context;
   const standardName = standard === 'INDIA_CPCB' ? 'Indian National AQI (CPCB)' : 'US EPA AQI';
-  const severe = aqi > 300;
-  const poor = aqi > 200;
-  const moderate = aqi > 100;
+  const { severityLevel } = classifyAQI(aqi, standard);
+  const severe = severityLevel >= 6;
+  const poor = severityLevel >= 4;
+  const moderate = severityLevel === 3;
 
   if (
     q.includes('exercise') ||
@@ -205,7 +208,7 @@ function resolveChatTopicReply(input: AssistantChatInput): string {
     q.includes('window')
   ) {
     return `To improve indoor and bedroom air quality in ${locationName} (current outdoor AQI ${aqi}, PM2.5 ${pm25} µg/m³):\n\n1. Ventilation timing: ${
-      aqi > 150
+      poor || aqi > 150
         ? 'Keep exterior windows CLOSED right now—bringing in polluted outdoor air raises indoor PM2.5.'
         : 'Brief cross-ventilation away from traffic is acceptable during cleaner midday hours.'
     }\n2. Mechanical filtration: Run a True HEPA (H13/H14) purifier sized for the room with doors shut overnight. Avoid ozone generators or ionizer modes.\n3. Source control: Never burn incense, dhoop, scented candles, or mosquito coils indoors, and always run a kitchen exhaust fan during cooking.\n4. Cleaning: Damp-mop floors and wipe surfaces with moist microfiber cloths instead of dry sweeping to keep settled PM10 dust out of the air.`;
